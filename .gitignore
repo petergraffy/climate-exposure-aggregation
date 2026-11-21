@@ -1,0 +1,13 @@
+# Source data, caches, and generated release outputs.
+/data/
+/output/
+/logs/
+/tmp*/
+/.env
+.Rhistory
+.RData
+.Rproj.user/
+Rplots.pdf
+*.nc
+*.nc4
+*.parquet
