@@ -1,5 +1,9 @@
 # Pollution aggregation scripts
 
+For the 2022-2025 LGHAP v3 releases and the monthly NO2 release including
+2018 and the separate v4.0 product, follow the [release guide](../releases/README.md).
+The numbered scripts below also support the earlier products.
+
 This folder contains scripts used to build, QA, package, and upload ZCTA-level
 air pollution exposure surfaces. These scripts produce environmental exposure data.
 

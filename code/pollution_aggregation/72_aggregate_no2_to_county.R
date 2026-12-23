@@ -55,7 +55,7 @@ no2_counties <- function(r, cache, verify) {
   means <- as.numeric(cache$weights %*% v) / coverage
   if (verify) {
     idx <- match(c("06037", "17031", "36061", "12087", "11001"), cache$lookup$county_fips)
-    direct <- exact_extract(r, cache$counties[idx, ], "weighted_mean", weights = "area", progress = FALSE)
+    direct <- exactextractr::exact_extract(r, cache$counties[idx, ], "weighted_mean", weights = "area", progress = FALSE)
     stopifnot(isTRUE(all.equal(means[idx], direct, tolerance = 1e-7)))
   }
   missing <- which(coverage == 0)

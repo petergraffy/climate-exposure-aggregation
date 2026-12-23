@@ -11,3 +11,6 @@ Rplots.pdf
 *.nc
 *.nc4
 *.parquet
+__pycache__/
+.ruff_cache/
+.venv/

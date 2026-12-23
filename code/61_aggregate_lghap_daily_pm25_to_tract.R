@@ -272,93 +272,96 @@ write_month <- function(month_dt, year, month) {
   out
 }
 
-log_msg("Raw daily PM2.5 directory: ", raw_dir)
-log_msg("Region: ", region_slug, " STATEFP=", tract_statefp, " COUNTYFP=", tract_countyfp)
-log_msg("Years: ", paste(years, collapse = ", "))
-log_msg("Months: ", paste(months, collapse = ", "))
-files <- zip_files()
-if (!nrow(files)) stop("No LGHAP daily PM2.5 monthly zip files found.", call. = FALSE)
-log_msg("Monthly zip files in range: ", nrow(files))
+# Release workflows source the spatial helpers in a private environment.
+if (!isTRUE(get0("helpers_only", inherits = FALSE))) {
+  log_msg("Raw daily PM2.5 directory: ", raw_dir)
+  log_msg("Region: ", region_slug, " STATEFP=", tract_statefp, " COUNTYFP=", tract_countyfp)
+  log_msg("Years: ", paste(years, collapse = ", "))
+  log_msg("Months: ", paste(months, collapse = ", "))
+  files <- zip_files()
+  if (!nrow(files)) stop("No LGHAP daily PM2.5 monthly zip files found.", call. = FALSE)
+  log_msg("Monthly zip files in range: ", nrow(files))
 
-tracts <- read_tracts()
-region_extent <- set_region_extent(tracts)
-raw_crop_extent <- region_extent$raw
-output_extent <- region_extent$output
-log_msg("Tracts in region: ", nrow(tracts))
-log_msg("Raster crop extent: lon ", round(xmin(output_extent), 4), " to ", round(xmax(output_extent), 4),
-        ", lat ", round(ymin(output_extent), 4), " to ", round(ymax(output_extent), 4))
-manifest <- list()
-zones <- NULL
+  tracts <- read_tracts()
+  region_extent <- set_region_extent(tracts)
+  raw_crop_extent <- region_extent$raw
+  output_extent <- region_extent$output
+  log_msg("Tracts in region: ", nrow(tracts))
+  log_msg("Raster crop extent: lon ", round(xmin(output_extent), 4), " to ", round(xmax(output_extent), 4),
+          ", lat ", round(ymin(output_extent), 4), " to ", round(ymax(output_extent), 4))
+  manifest <- list()
+  zones <- NULL
 
-for (i in seq_len(nrow(files))) {
-  f <- files[i]
-  out_path <- file.path(out_dir, sprintf("lghap_pm25_tract_daily_%04d_%02d.csv.gz", f$year, f$month))
-  if (skip_existing && file.exists(out_path)) {
-    log_msg("Skipping existing ", f$year, "-", sprintf("%02d", f$month))
+  for (i in seq_len(nrow(files))) {
+    f <- files[i]
+    out_path <- file.path(out_dir, sprintf("lghap_pm25_tract_daily_%04d_%02d.csv.gz", f$year, f$month))
+    if (skip_existing && file.exists(out_path)) {
+      log_msg("Skipping existing ", f$year, "-", sprintf("%02d", f$month))
+      manifest[[length(manifest) + 1L]] <- data.table(
+        year = f$year, month = f$month, file = basename(out_path), path = normalizePath(out_path, winslash = "/", mustWork = TRUE)
+      )
+      next
+    }
+
+    members <- archive_members(f$path, f$year, f$month)
+    log_msg("Processing ", f$year, "-", sprintf("%02d", f$month), " days=", nrow(members), " (", i, "/", nrow(files), ")")
+    day_list <- vector("list", nrow(members))
+    for (j in seq_len(nrow(members))) {
+      m <- members[j]
+      log_msg("  day ", j, "/", nrow(members), " ", as.character(m$date))
+      nc_path <- extract_member(f$path, m$Name)
+      r <- read_pm25_region(nc_path)
+      if (is.null(zones)) zones <- make_zone_raster(r, tracts, paste0("lghap_pm25_001deg_ncdf_", region_slug))
+      dt <- zonal_mean(r, zones)
+      dt[, date := m$date]
+      day_list[[j]] <- dt
+      if (!keep_nc) unlink(nc_path, force = TRUE)
+      rm(dt, r)
+      gc()
+    }
+
+    month_dt <- rbindlist(day_list, fill = TRUE)
+    out <- write_month(month_dt, f$year, f$month)
+    qc <- month_dt[, .(
+      rows = .N,
+      tracts = uniqueN(tract_geoid),
+      dates = uniqueN(date),
+      missing_values = sum(is.na(pm25_ug_m3)),
+      zonal_mean_values = sum(value_source == "zonal_mean", na.rm = TRUE),
+      nearest_fill_values = sum(value_source == "nearest_raster_cell", na.rm = TRUE),
+      mean = mean(pm25_ug_m3, na.rm = TRUE),
+      p01 = as.numeric(quantile(pm25_ug_m3, 0.01, na.rm = TRUE)),
+      p50 = as.numeric(quantile(pm25_ug_m3, 0.50, na.rm = TRUE)),
+      p99 = as.numeric(quantile(pm25_ug_m3, 0.99, na.rm = TRUE))
+    )]
+    qc[, `:=`(year = f$year, month = f$month, output = normalizePath(out, winslash = "/", mustWork = TRUE))]
+    setcolorder(qc, c("year", "month"))
+    fwrite(qc, file.path(out_dir, sprintf("lghap_pm25_tract_daily_qc_%04d_%02d.csv", f$year, f$month)))
+
     manifest[[length(manifest) + 1L]] <- data.table(
-      year = f$year, month = f$month, file = basename(out_path), path = normalizePath(out_path, winslash = "/", mustWork = TRUE)
+      year = f$year,
+      month = f$month,
+      file = basename(out),
+      path = normalizePath(out, winslash = "/", mustWork = TRUE),
+      rows = nrow(month_dt),
+      tracts = uniqueN(month_dt$tract_geoid),
+      dates = uniqueN(month_dt$date),
+      missing_values = sum(is.na(month_dt$pm25_ug_m3))
     )
-    next
-  }
-
-  members <- archive_members(f$path, f$year, f$month)
-  log_msg("Processing ", f$year, "-", sprintf("%02d", f$month), " days=", nrow(members), " (", i, "/", nrow(files), ")")
-  day_list <- vector("list", nrow(members))
-  for (j in seq_len(nrow(members))) {
-    m <- members[j]
-    log_msg("  day ", j, "/", nrow(members), " ", as.character(m$date))
-    nc_path <- extract_member(f$path, m$Name)
-    r <- read_pm25_region(nc_path)
-    if (is.null(zones)) zones <- make_zone_raster(r, tracts, paste0("lghap_pm25_001deg_ncdf_", region_slug))
-    dt <- zonal_mean(r, zones)
-    dt[, date := m$date]
-    day_list[[j]] <- dt
-    if (!keep_nc) unlink(nc_path, force = TRUE)
-    rm(dt, r)
+    rm(day_list, month_dt)
     gc()
   }
 
-  month_dt <- rbindlist(day_list, fill = TRUE)
-  out <- write_month(month_dt, f$year, f$month)
-  qc <- month_dt[, .(
-    rows = .N,
-    tracts = uniqueN(tract_geoid),
-    dates = uniqueN(date),
-    missing_values = sum(is.na(pm25_ug_m3)),
-    zonal_mean_values = sum(value_source == "zonal_mean", na.rm = TRUE),
-    nearest_fill_values = sum(value_source == "nearest_raster_cell", na.rm = TRUE),
-    mean = mean(pm25_ug_m3, na.rm = TRUE),
-    p01 = as.numeric(quantile(pm25_ug_m3, 0.01, na.rm = TRUE)),
-    p50 = as.numeric(quantile(pm25_ug_m3, 0.50, na.rm = TRUE)),
-    p99 = as.numeric(quantile(pm25_ug_m3, 0.99, na.rm = TRUE))
-  )]
-  qc[, `:=`(year = f$year, month = f$month, output = normalizePath(out, winslash = "/", mustWork = TRUE))]
-  setcolorder(qc, c("year", "month"))
-  fwrite(qc, file.path(out_dir, sprintf("lghap_pm25_tract_daily_qc_%04d_%02d.csv", f$year, f$month)))
+  manifest_dt <- rbindlist(manifest, fill = TRUE)
+  setorder(manifest_dt, year, month)
+  fwrite(manifest_dt, file.path(out_dir, "lghap_pm25_tract_daily_manifest.csv"))
 
-  manifest[[length(manifest) + 1L]] <- data.table(
-    year = f$year,
-    month = f$month,
-    file = basename(out),
-    path = normalizePath(out, winslash = "/", mustWork = TRUE),
-    rows = nrow(month_dt),
-    tracts = uniqueN(month_dt$tract_geoid),
-    dates = uniqueN(month_dt$date),
-    missing_values = sum(is.na(month_dt$pm25_ug_m3))
-  )
-  rm(day_list, month_dt)
-  gc()
+  qc_files <- list.files(out_dir, pattern = "^lghap_pm25_tract_daily_qc_[0-9]{4}_[0-9]{2}\\.csv$", full.names = TRUE)
+  if (length(qc_files)) {
+    qc_all <- rbindlist(lapply(qc_files, fread), fill = TRUE)
+    setorder(qc_all, year, month)
+    fwrite(qc_all, file.path(out_dir, "lghap_pm25_tract_daily_qc_all_months.csv"))
+  }
+
+  log_msg("Done. Outputs written to ", normalizePath(out_dir, winslash = "/"))
 }
-
-manifest_dt <- rbindlist(manifest, fill = TRUE)
-setorder(manifest_dt, year, month)
-fwrite(manifest_dt, file.path(out_dir, "lghap_pm25_tract_daily_manifest.csv"))
-
-qc_files <- list.files(out_dir, pattern = "^lghap_pm25_tract_daily_qc_[0-9]{4}_[0-9]{2}\\.csv$", full.names = TRUE)
-if (length(qc_files)) {
-  qc_all <- rbindlist(lapply(qc_files, fread), fill = TRUE)
-  setorder(qc_all, year, month)
-  fwrite(qc_all, file.path(out_dir, "lghap_pm25_tract_daily_qc_all_months.csv"))
-}
-
-log_msg("Done. Outputs written to ", normalizePath(out_dir, winslash = "/"))

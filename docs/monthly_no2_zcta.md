@@ -1,11 +1,15 @@
 # Monthly NO2 ZCTA Aggregates
 
+For the current release (May 2018-December 2025 and separate v4.0 comparison),
+follow the [release guide](../code/releases/README.md). Below is the historical
+2019-2025 workflow only. Do not use its uploader to replace the current release.
+
 `code/pollution_aggregation/56_aggregate_monthly_no2_to_zcta.R` aggregates monthly TROPOMI/LUR
 CONUS surface NO2 NetCDF4 files to 2020 ZCTA5 polygons.
 
 The local archive used for the 2019-2025 run was:
 
-`C:/Users/Peter Graffy/Downloads/18919769.zip`
+`18919769.zip`
 
 It contains monthly files named like:
 
@@ -32,9 +36,9 @@ compressed CSV per year-month:
 
 ```powershell
 Set-Item -Path Env:MONTHLY_NO2_YEARS -Value '2019:2025'
-Set-Item -Path Env:MONTHLY_NO2_ZIP -Value 'C:/Users/Peter Graffy/Downloads/18919769.zip'
+Set-Item -Path Env:MONTHLY_NO2_ZIP -Value 'data/raw/18919769.zip'
 Set-Item -Path Env:MONTHLY_NO2_SKIP_EXISTING_MONTH -Value 'true'
-Rscript code\56_aggregate_monthly_no2_to_zcta.R
+Rscript code/pollution_aggregation/56_aggregate_monthly_no2_to_zcta.R
 ```
 
 The output includes monthly QC files and an all-month QC summary.

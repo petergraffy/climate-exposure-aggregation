@@ -1,9 +1,12 @@
 # LGHAP Daily PM2.5 ZCTA Aggregates
 
+These instructions are for the earlier product. For v3 (2022-2025), use the
+[release guide](../code/releases/README.md). The ZIP names are identical across versions.
+
 `code/pollution_aggregation/40_aggregate_lghap_daily_pm25_to_zcta.R` aggregates the downloaded LGHAP
 daily PM2.5 archive to 2020 ZCTA5 polygons for CONUS.
 
-The 2021 archive inspected at `C:/Users/Peter Graffy/Downloads/8313615.zip`
+The 2021 archive `8313615.zip`
 contains one nested monthly zip per month:
 
 `LGHAP.Global_PM25.D001.M2021MM.zip`
@@ -52,7 +55,7 @@ The default removes each extracted NetCDF after aggregation.
 ```r
 Sys.setenv(
   LGHAP_DAILY_PM25_YEAR = "2022",
-  LGHAP_DAILY_PM25_MONTHLY_ZIP_DIR = "C:/Users/Peter Graffy/Downloads",
+  LGHAP_DAILY_PM25_MONTHLY_ZIP_DIR = "data/raw/lghap_v2",
   LGHAP_DAILY_PM25_SKIP_EXISTING_MONTH = "true"
 )
 source("code/pollution_aggregation/40_aggregate_lghap_daily_pm25_to_zcta.R")

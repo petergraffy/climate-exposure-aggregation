@@ -39,6 +39,8 @@ See each release's README and manifests for citations, processing details, cover
 
 ## Build datasets
 
-Run scripts from the repository root. See the [pollution workflows](code/pollution_aggregation/README.md) and [gridMET documentation](docs/gridmet_zcta_daily.md) for inputs and outputs. The main R dependencies are `data.table`, `terra`, `sf`, and `ncdf4`. County aggregation also uses `Matrix` and `exactextractr`. Parquet packaging uses `arrow`, with `dplyr` and `readr` for some workflows.
+Run scripts from the repository root. For the releases above, see the [LGHAP v3 and monthly NO2 reproduction guide](code/releases/README.md). It covers source selection, aggregation, packaging with Python and DuckDB, validation against published values, and optional GitHub publication.
+
+See the [other pollution workflows](code/pollution_aggregation/README.md) and [gridMET documentation](docs/gridmet_zcta_daily.md) for older datasets. The main R dependencies are `data.table`, `terra`, `sf`, and `ncdf4`. County aggregation also uses `Matrix` and `exactextractr`. Older packaging scripts use `arrow`, with `dplyr` and `readr` for some workflows.
 
 Place source archives in the locations configured by each script. County workflows use the [2020 Census cartographic county boundaries](https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_county_500k.zip) extracted to `data/cache/cb_2020_us_county_500k/`. The ZCTA and tract workflows document or download their own boundaries.

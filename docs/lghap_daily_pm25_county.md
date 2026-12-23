@@ -1,5 +1,7 @@
 # Daily LGHAP PM2.5 by CONUS county
 
+These notes describe the original 2005-2024 run. See the [LGHAP v3 guide](../code/releases/README.md) for the separate 2022-2025 release and its annual table.
+
 The county pipeline aggregates the available 2005-2024 daily LGHAP PM2.5
 NetCDF archives directly to fixed 2020 Census county boundaries. It includes
 3,108 counties and county equivalents in the contiguous 48 states and DC.

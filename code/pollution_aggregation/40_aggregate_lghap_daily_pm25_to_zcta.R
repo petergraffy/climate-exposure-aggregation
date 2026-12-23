@@ -17,7 +17,7 @@ suppressPackageStartupMessages({
 terraOptions(progress = as.integer(Sys.getenv("LGHAP_DAILY_TERRA_PROGRESS", "0")), memfrac = 0.75)
 sf_use_s2(FALSE)
 
-outer_zip <- Sys.getenv("LGHAP_DAILY_PM25_ZIP", "C:/Users/Peter Graffy/Downloads/8313615.zip")
+outer_zip <- Sys.getenv("LGHAP_DAILY_PM25_ZIP", file.path(Sys.getenv("USERPROFILE", path.expand("~")), "Downloads", "8313615.zip"))
 monthly_zip_dir <- Sys.getenv("LGHAP_DAILY_PM25_MONTHLY_ZIP_DIR", "")
 target_year <- as.integer(Sys.getenv("LGHAP_DAILY_PM25_YEAR", "2021"))
 target_months <- as.integer(strsplit(Sys.getenv("LGHAP_DAILY_PM25_MONTHS", "1:12"), ":", fixed = TRUE)[[1]])
@@ -205,7 +205,12 @@ fill_nearest_raster <- function(dt, r, zones, search_radius = 500000) {
 aggregate_day <- function(date, month_zip, zcta) {
   nc_path <- extract_day_nc(month_zip, date)
   r <- read_lghap_conus(nc_path)
-  zones <- make_zone_raster(r, zcta)
+  dt <- aggregate_zcta_raster(r, date, make_zone_raster(r, zcta))
+  if (!keep_daily_nc && file.exists(nc_path)) file.remove(nc_path)
+  dt
+}
+
+aggregate_zcta_raster <- function(r, date, zones) {
   z <- crop(zones$zones, r)
   names(z) <- "zip_id"
   zs <- as.data.table(zonal(r, z, fun = "mean", na.rm = TRUE))
@@ -219,7 +224,6 @@ aggregate_day <- function(date, month_zip, zcta) {
     temporal_resolution = "daily"
   )]
   setcolorder(dt, c("zip", "date", "pollutant", "year", "month", "temporal_resolution", "pm25_ug_m3", "value_source", "fill_distance_m", "fill_cell"))
-  if (!keep_daily_nc && file.exists(nc_path)) file.remove(nc_path)
   dt[]
 }
 
@@ -265,17 +269,20 @@ process_month <- function(month, zcta) {
   qc[, .(year, month, output, skipped = FALSE)]
 }
 
-log_msg("LGHAP daily PM2.5 archive: ", outer_zip)
-if (nzchar(monthly_zip_dir)) log_msg("Monthly archives directory: ", monthly_zip_dir)
-log_msg("LGHAP daily PM2.5 year: ", target_year)
-log_msg("Months: ", paste(target_months, collapse = ", "))
-zcta <- read_zctas()
-manifest <- rbindlist(lapply(target_months, process_month, zcta = zcta), fill = TRUE)
-fwrite(manifest, file.path(out_dir, sprintf("lghap_pm25_zcta_daily_manifest_%04d.csv", target_year)))
-qc_files <- list.files(out_dir, pattern = sprintf("^lghap_pm25_zcta_daily_qc_%04d_[0-9]{2}\\.csv$", target_year), full.names = TRUE)
-if (length(qc_files)) {
-  qc_all <- rbindlist(lapply(qc_files, fread), fill = TRUE)
-  setorder(qc_all, year, month)
-  fwrite(qc_all, file.path(out_dir, sprintf("lghap_pm25_zcta_daily_qc_%04d_all_months.csv", target_year)))
+# Release workflows source the spatial helpers in a private environment.
+if (!isTRUE(get0("helpers_only", inherits = FALSE))) {
+  log_msg("LGHAP daily PM2.5 archive: ", outer_zip)
+  if (nzchar(monthly_zip_dir)) log_msg("Monthly archives directory: ", monthly_zip_dir)
+  log_msg("LGHAP daily PM2.5 year: ", target_year)
+  log_msg("Months: ", paste(target_months, collapse = ", "))
+  zcta <- read_zctas()
+  manifest <- rbindlist(lapply(target_months, process_month, zcta = zcta), fill = TRUE)
+  fwrite(manifest, file.path(out_dir, sprintf("lghap_pm25_zcta_daily_manifest_%04d.csv", target_year)))
+  qc_files <- list.files(out_dir, pattern = sprintf("^lghap_pm25_zcta_daily_qc_%04d_[0-9]{2}\\.csv$", target_year), full.names = TRUE)
+  if (length(qc_files)) {
+    qc_all <- rbindlist(lapply(qc_files, fread), fill = TRUE)
+    setorder(qc_all, year, month)
+    fwrite(qc_all, file.path(out_dir, sprintf("lghap_pm25_zcta_daily_qc_%04d_all_months.csv", target_year)))
+  }
+  log_msg("Done. Outputs written to ", normalizePath(out_dir, winslash = "/"))
 }
-log_msg("Done. Outputs written to ", normalizePath(out_dir, winslash = "/"))

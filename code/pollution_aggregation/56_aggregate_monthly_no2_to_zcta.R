@@ -16,7 +16,7 @@ suppressPackageStartupMessages({
 terraOptions(progress = as.integer(Sys.getenv("MONTHLY_NO2_TERRA_PROGRESS", "1")), memfrac = 0.75)
 sf_use_s2(FALSE)
 
-zip_path <- Sys.getenv("MONTHLY_NO2_ZIP", "C:/Users/Peter Graffy/Downloads/18919769.zip")
+zip_path <- Sys.getenv("MONTHLY_NO2_ZIP", file.path(Sys.getenv("USERPROFILE", path.expand("~")), "Downloads", "18919769.zip"))
 out_dir <- file.path("data", "processed", "no2_zcta_monthly")
 cache_dir <- file.path("data", "cache")
 extract_dir <- file.path(tempdir(), "monthly_no2_nc4_extract")
@@ -196,73 +196,76 @@ write_result <- function(dt, year, month) {
   out
 }
 
-if (!file.exists(zip_path)) stop("Monthly NO2 zip not found: ", zip_path, call. = FALSE)
+# Release workflows source the spatial helpers in a private environment.
+if (!isTRUE(get0("helpers_only", inherits = FALSE))) {
+  if (!file.exists(zip_path)) stop("Monthly NO2 zip not found: ", zip_path, call. = FALSE)
 
-log_msg("Monthly NO2 archive: ", zip_path)
-log_msg("Years: ", paste(years, collapse = ", "))
+  log_msg("Monthly NO2 archive: ", zip_path)
+  log_msg("Years: ", paste(years, collapse = ", "))
 
-members <- archive_members(zip_path)
-if (!nrow(members)) stop("No monthly NO2 members found in archive.", call. = FALSE)
-log_msg("Monthly NO2 files in range: ", nrow(members))
+  members <- archive_members(zip_path)
+  if (!nrow(members)) stop("No monthly NO2 members found in archive.", call. = FALSE)
+  log_msg("Monthly NO2 files in range: ", nrow(members))
 
-zcta <- read_zctas()
-manifest <- list()
+  zcta <- read_zctas()
+  manifest <- list()
 
-for (i in seq_len(nrow(members))) {
-  f <- members[i]
-  out_path <- file.path(out_dir, sprintf("no2_zcta_monthly_%04d_%02d.csv.gz", f$year, f$month))
-  if (skip_existing && file.exists(out_path)) {
-    log_msg("Skipping existing ", f$year, "-", sprintf("%02d", f$month))
+  for (i in seq_len(nrow(members))) {
+    f <- members[i]
+    out_path <- file.path(out_dir, sprintf("no2_zcta_monthly_%04d_%02d.csv.gz", f$year, f$month))
+    if (skip_existing && file.exists(out_path)) {
+      log_msg("Skipping existing ", f$year, "-", sprintf("%02d", f$month))
+      manifest[[length(manifest) + 1L]] <- data.table(
+        year = f$year, month = f$month, file = basename(out_path), path = normalizePath(out_path, winslash = "/", mustWork = TRUE)
+      )
+      next
+    }
+
+    log_msg("Processing NO2 ", f$year, "-", sprintf("%02d", f$month), " (", i, "/", nrow(members), ")")
+    nc_path <- extract_member(f$Name)
+    dt <- zonal_mean(rast(nc_path), zcta)
+    out <- write_result(dt, f$year, f$month)
+
+    qc <- dt[, .(
+      rows = .N,
+      zips = uniqueN(zip),
+      missing_values = sum(is.na(no2_ppbv)),
+      zonal_mean_values = sum(value_source == "zonal_mean", na.rm = TRUE),
+      nearest_fill_values = sum(value_source == "nearest_raster_cell", na.rm = TRUE),
+      mean = mean(no2_ppbv, na.rm = TRUE),
+      p01 = as.numeric(quantile(no2_ppbv, 0.01, na.rm = TRUE)),
+      p50 = as.numeric(quantile(no2_ppbv, 0.50, na.rm = TRUE)),
+      p99 = as.numeric(quantile(no2_ppbv, 0.99, na.rm = TRUE))
+    )]
+    qc[, `:=`(year = f$year, month = f$month, output = normalizePath(out, winslash = "/", mustWork = TRUE))]
+    setcolorder(qc, c("year", "month"))
+    fwrite(qc, file.path(out_dir, sprintf("no2_zcta_monthly_qc_%04d_%02d.csv", f$year, f$month)))
+
     manifest[[length(manifest) + 1L]] <- data.table(
-      year = f$year, month = f$month, file = basename(out_path), path = normalizePath(out_path, winslash = "/", mustWork = TRUE)
+      year = f$year,
+      month = f$month,
+      file = basename(out),
+      path = normalizePath(out, winslash = "/", mustWork = TRUE),
+      rows = nrow(dt),
+      zips = uniqueN(dt$zip),
+      missing_values = sum(is.na(dt$no2_ppbv))
     )
-    next
+
+    if (!keep_nc) unlink(nc_path, force = TRUE)
+    rm(dt)
+    gc()
   }
 
-  log_msg("Processing NO2 ", f$year, "-", sprintf("%02d", f$month), " (", i, "/", nrow(members), ")")
-  nc_path <- extract_member(f$Name)
-  dt <- zonal_mean(rast(nc_path), zcta)
-  out <- write_result(dt, f$year, f$month)
+  manifest_dt <- rbindlist(manifest, fill = TRUE)
+  setorder(manifest_dt, year, month)
+  fwrite(manifest_dt, file.path(out_dir, "no2_zcta_monthly_manifest.csv"))
 
-  qc <- dt[, .(
-    rows = .N,
-    zips = uniqueN(zip),
-    missing_values = sum(is.na(no2_ppbv)),
-    zonal_mean_values = sum(value_source == "zonal_mean", na.rm = TRUE),
-    nearest_fill_values = sum(value_source == "nearest_raster_cell", na.rm = TRUE),
-    mean = mean(no2_ppbv, na.rm = TRUE),
-    p01 = as.numeric(quantile(no2_ppbv, 0.01, na.rm = TRUE)),
-    p50 = as.numeric(quantile(no2_ppbv, 0.50, na.rm = TRUE)),
-    p99 = as.numeric(quantile(no2_ppbv, 0.99, na.rm = TRUE))
-  )]
-  qc[, `:=`(year = f$year, month = f$month, output = normalizePath(out, winslash = "/", mustWork = TRUE))]
-  setcolorder(qc, c("year", "month"))
-  fwrite(qc, file.path(out_dir, sprintf("no2_zcta_monthly_qc_%04d_%02d.csv", f$year, f$month)))
+  qc_files <- list.files(out_dir, pattern = "^no2_zcta_monthly_qc_[0-9]{4}_[0-9]{2}\\.csv$", full.names = TRUE)
+  if (length(qc_files)) {
+    qc_all <- rbindlist(lapply(qc_files, fread), fill = TRUE)
+    setorder(qc_all, year, month)
+    fwrite(qc_all, file.path(out_dir, "no2_zcta_monthly_qc_all_months.csv"))
+  }
 
-  manifest[[length(manifest) + 1L]] <- data.table(
-    year = f$year,
-    month = f$month,
-    file = basename(out),
-    path = normalizePath(out, winslash = "/", mustWork = TRUE),
-    rows = nrow(dt),
-    zips = uniqueN(dt$zip),
-    missing_values = sum(is.na(dt$no2_ppbv))
-  )
-
-  if (!keep_nc) unlink(nc_path, force = TRUE)
-  rm(dt)
-  gc()
+  log_msg("Done. Outputs written to ", normalizePath(out_dir, winslash = "/"))
 }
-
-manifest_dt <- rbindlist(manifest, fill = TRUE)
-setorder(manifest_dt, year, month)
-fwrite(manifest_dt, file.path(out_dir, "no2_zcta_monthly_manifest.csv"))
-
-qc_files <- list.files(out_dir, pattern = "^no2_zcta_monthly_qc_[0-9]{4}_[0-9]{2}\\.csv$", full.names = TRUE)
-if (length(qc_files)) {
-  qc_all <- rbindlist(lapply(qc_files, fread), fill = TRUE)
-  setorder(qc_all, year, month)
-  fwrite(qc_all, file.path(out_dir, "no2_zcta_monthly_qc_all_months.csv"))
-}
-
-log_msg("Done. Outputs written to ", normalizePath(out_dir, winslash = "/"))

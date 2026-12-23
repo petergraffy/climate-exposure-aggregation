@@ -7,7 +7,6 @@ suppressPackageStartupMessages({
   library(Matrix)
   library(terra)
   library(sf)
-  library(exactextractr)
 })
 data.table::setDTthreads(1)
 
@@ -83,7 +82,7 @@ county_build_weights <- function(grid) {
   r <- county_template(grid)
   values(r) <- 1
   county_log("Building exact county/grid overlap areas once")
-  parts <- exact_extract(r, counties, include_cell = TRUE, include_area = TRUE, progress = TRUE)
+  parts <- exactextractr::exact_extract(r, counties, include_cell = TRUE, include_area = TRUE, progress = TRUE)
   weights <- rbindlist(lapply(seq_along(parts), function(i) {
     p <- parts[[i]]
     data.table(county_id = i, cell = p$cell, area = p$area * p$coverage_fraction)
@@ -124,6 +123,54 @@ county_read_values <- function(path, cache) {
   vals
 }
 
+county_day <- function(vals, cache, date, year, month, check_day, check_raster = NULL) {
+  v <- vals[cache$source_indices]
+  valid <- is.finite(v)
+  v[!valid] <- 0
+  coverage <- as.numeric(cache$weights %*% as.numeric(valid))
+  means <- as.numeric(cache$weights %*% v) / coverage
+  value_source <- rep("exact_area_weighted_mean", length(means))
+  fill_distance_m <- rep(NA_real_, length(means))
+  fill_cell <- rep(NA_integer_, length(means))
+  # Independently verify the indexed sparse calculation against raster extraction.
+  if (check_day || any(!is.finite(means))) {
+    r <- county_template(cache$grid)
+    values(r) <- if (isTRUE(cache$grid$lon_first)) {
+      as.vector(vals[, rev(seq_len(ncol(vals))), drop = FALSE])
+    } else {
+      as.vector(t(vals[rev(seq_len(nrow(vals))), , drop = FALSE]))
+    }
+    names(r) <- county_value
+  }
+  if (check_day) {
+    check <- match(c("06037", "17031", "36061"), cache$lookup$county_fips)
+    direct <- if (is.null(check_raster)) {
+      exactextractr::exact_extract(r, cache$counties[check, ], "weighted_mean", weights = "area", progress = FALSE)
+    } else check_raster(r, cache, check)
+    stopifnot(isTRUE(all.equal(means[check], direct, tolerance = 1e-6, check.attributes = FALSE)))
+  }
+  missing <- which(!is.finite(means))
+  if (length(missing)) {
+    # Extract all county points to avoid terra's single-point search-radius drop behavior.
+    pts <- suppressWarnings(st_point_on_surface(cache$counties))
+    nearest <- extract(r, vect(pts), ID = FALSE, search_radius = 500000)
+    means[missing] <- nearest[[county_value]][missing]
+    fill_distance_m[missing] <- nearest$distance[missing]
+    fill_cell[missing] <- nearest$cell[missing]
+    value_source[missing] <- "nearest_raster_cell"
+    stopifnot(all(is.finite(fill_distance_m[missing])), all(fill_distance_m[missing] <= 500000))
+    county_log("FILL ", date, " counties=", paste(cache$lookup$county_fips[missing], collapse = ","),
+      " distances_m=", paste(round(fill_distance_m[missing]), collapse = ","))
+  }
+  if (any(!is.finite(means))) stop("No valid county coverage on ", date, ": ",
+    paste(cache$lookup$county_fips[!is.finite(means)], collapse = ", "))
+  stopifnot(all(means >= 0), all(coverage >= 0), all(coverage <= 1 + 1e-8))
+  cbind(copy(cache$lookup), data.table(date = date, year = year, month = month,
+    pollutant = county_pollutant, temporal_resolution = "daily", pm25_ug_m3 = means,
+    valid_area_fraction = pmin(coverage, 1), value_source = value_source,
+    fill_distance_m = fill_distance_m, fill_cell = fill_cell))
+}
+
 county_month <- function(job) {
   cache <- get("county_weights", envir = .GlobalEnv)
   year <- job$year; month <- job$month
@@ -152,49 +199,7 @@ county_month <- function(job) {
     path <- unzip(job$path, files = member, exdir = extract_dir, junkpaths = TRUE)
     stopifnot(length(path) == 1L, file.exists(path))
     vals <- county_read_values(path, cache)
-    v <- vals[cache$source_indices]
-    valid <- is.finite(v)
-    v[!valid] <- 0
-    coverage <- as.numeric(cache$weights %*% as.numeric(valid))
-    means <- as.numeric(cache$weights %*% v) / coverage
-    value_source <- rep("exact_area_weighted_mean", length(means))
-    fill_distance_m <- rep(NA_real_, length(means))
-    fill_cell <- rep(NA_integer_, length(means))
-    # Independently verify the indexed sparse calculation against raster extraction.
-    if (i == 1L || any(!is.finite(means))) {
-      r <- county_template(cache$grid)
-      values(r) <- if (isTRUE(cache$grid$lon_first)) {
-        as.vector(vals[, rev(seq_len(ncol(vals))), drop = FALSE])
-      } else {
-        as.vector(t(vals[rev(seq_len(nrow(vals))), , drop = FALSE]))
-      }
-      names(r) <- county_value
-    }
-    if (i == 1L) {
-      check <- match(c("06037", "17031", "36061"), cache$lookup$county_fips)
-      direct <- exact_extract(r, cache$counties[check, ], "weighted_mean", weights = "area", progress = FALSE)
-      stopifnot(isTRUE(all.equal(means[check], direct, tolerance = 1e-6, check.attributes = FALSE)))
-    }
-    missing <- which(!is.finite(means))
-    if (length(missing)) {
-      # Extract all county points to avoid terra's single-point search-radius drop behavior.
-      pts <- suppressWarnings(st_point_on_surface(cache$counties))
-      nearest <- extract(r, vect(pts), ID = FALSE, search_radius = 500000)
-      means[missing] <- nearest[[county_value]][missing]
-      fill_distance_m[missing] <- nearest$distance[missing]
-      fill_cell[missing] <- nearest$cell[missing]
-      value_source[missing] <- "nearest_raster_cell"
-      stopifnot(all(is.finite(fill_distance_m[missing])), all(fill_distance_m[missing] <= 500000))
-      county_log("FILL ", dates[i], " counties=", paste(cache$lookup$county_fips[missing], collapse = ","),
-        " distances_m=", paste(round(fill_distance_m[missing]), collapse = ","))
-    }
-    if (any(!is.finite(means))) stop("No valid county coverage on ", dates[i], ": ",
-      paste(cache$lookup$county_fips[!is.finite(means)], collapse = ", "))
-    stopifnot(all(means >= 0), all(coverage >= 0), all(coverage <= 1 + 1e-8))
-    result[[i]] <- cbind(copy(cache$lookup), data.table(date = dates[i], year = year, month = month,
-      pollutant = county_pollutant, temporal_resolution = "daily", pm25_ug_m3 = means,
-      valid_area_fraction = pmin(coverage, 1), value_source = value_source,
-      fill_distance_m = fill_distance_m, fill_cell = fill_cell))
+    result[[i]] <- county_day(vals, cache, dates[i], year, month, check_day = i == 1L)
     unlink(path)
     if (i %% 10L == 0L || i == length(dates)) county_log(year, "-", sprintf("%02d", month), " day ", i, "/", length(dates))
   }
