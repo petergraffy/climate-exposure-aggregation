@@ -1,0 +1,7 @@
+numpy>=1.26
+netCDF4>=1.7
+rasterio>=1.4
+scipy>=1.13
+duckdb==2.0.1
+pyshp>=3.0
+shapely>=2.0
