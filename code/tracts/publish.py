@@ -97,15 +97,16 @@ def inventory(group):
     return root, hashes
 
 
-def find(tag):
-    return next(
-        (
-            r
-            for r in json.loads(gh("api", API + "?per_page=100"))
-            if r["tag_name"] == tag
-        ),
-        None,
-    )
+def find(tag, attempts=1):
+    # A newly created draft can briefly be absent from the release list.
+    for i in range(attempts):
+        if i:
+            time.sleep(2)
+        releases = json.loads(gh("api", API + "?per_page=100"))
+        for release in releases:
+            if release["tag_name"] == tag:
+                return release
+    return None
 
 
 def assets(release):
@@ -152,7 +153,7 @@ def stage(group, folder, files, commit):
             "--notes-file",
             str(folder / "README.md"),
         )
-        rel = find(tag)
+        rel = find(tag, attempts=5)
     verify(group, rel, files, partial=True)
     require(
         rel["draft"] and rel["target_commitish"] == commit,

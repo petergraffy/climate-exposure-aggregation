@@ -60,6 +60,14 @@ class Releases(unittest.TestCase):
                 with self.assertRaises(duckdb.Error):
                     package.DB.execute(sql, params).fetchall()
 
+    def test_delayed_draft_listing(self):
+        with (
+            patch.object(publish, "gh", side_effect=["[]", '[{"tag_name":"new"}]']),
+            patch.object(publish.time, "sleep") as pause,
+        ):
+            self.assertEqual(publish.find("new", attempts=5), {"tag_name": "new"})
+            pause.assert_called_once_with(2)
+
     def test_verify_and_protect_existing_release(self):
         group = "gridmet"
         release = {
